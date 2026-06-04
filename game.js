@@ -2064,7 +2064,7 @@ function initAudioControls() {
   }
 
   if (volumeSlider) {
-    volumeSlider.value = "70";
+    volumeSlider.value = "85";
     volumeSlider.addEventListener("input", () => {
       unlockAudio();
       audioCall("setVolume", Number(volumeSlider.value) / 100);

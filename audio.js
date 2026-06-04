@@ -1,6 +1,6 @@
 (function () {
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-  const DEFAULT_VOLUME = 0.7;
+  const DEFAULT_VOLUME = 1.0;
   const MIN_GAP_MS = {
     draw: 40,
     delete: 55,
@@ -136,27 +136,27 @@
   }
 
   function drawSound() {
-    tone({ name: "draw", type: "sine", frequency: 500, endFrequency: 700, duration: 0.06, gain: 0.07 });
+    tone({ name: "draw", type: "sine", frequency: 500, endFrequency: 700, duration: 0.06, gain: 0.35 });
   }
 
   function deleteSound() {
-    tone({ name: "delete", type: "sine", frequency: 600, endFrequency: 450, duration: 0.05, gain: 0.06 });
+    tone({ name: "delete", type: "sine", frequency: 600, endFrequency: 450, duration: 0.05, gain: 0.30 });
   }
 
   function successSound() {
-    tone({ name: "success", type: "sine", frequency: 700, endFrequency: 1100, duration: 0.08, gain: 0.075 });
+    tone({ name: "success", type: "sine", frequency: 700, endFrequency: 1100, duration: 0.08, gain: 0.40 });
   }
 
   function errorSound() {
-    tone({ name: "error", type: "triangle", frequency: 450, endFrequency: 350, duration: 0.07, gain: 0.055 });
+    tone({ name: "error", type: "triangle", frequency: 450, endFrequency: 350, duration: 0.07, gain: 0.28 });
   }
 
   function winSound() {
-    chord("win", [700, 900, 1200], 0.07);
+    chord("win", [700, 900, 1200], 0.35);
   }
 
   function clickSound() {
-    tone({ name: "click", type: "sine", frequency: 800, endFrequency: 400, duration: 0.05, gain: 0.07 });
+    tone({ name: "click", type: "sine", frequency: 800, endFrequency: 400, duration: 0.05, gain: 0.35 });
   }
 
   window.AudioManager = {
