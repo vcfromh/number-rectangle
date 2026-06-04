@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <title>数字矩形</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <h1>数字矩形</h1>
+          <p id="statusText">拖拽或点击两格来画矩形</p>
+        </div>
+        <div class="actions">
+          <label class="select-wrap">
+            <span>尺寸</span>
+            <select id="sizeSelect" aria-label="选择网格尺寸">
+              <option value="6x6">6 x 6</option>
+              <option value="7x7">7 x 7</option>
+              <option value="8x8" selected>8 x 8</option>
+              <option value="9x7">9 x 7</option>
+            </select>
+          </label>
+          <label class="select-wrap">
+            <span>难度</span>
+            <select id="difficultySelect" aria-label="选择难度">
+              <option value="easy">简单</option>
+              <option value="normal" selected>普通</option>
+              <option value="hard">困难</option>
+            </select>
+          </label>
+          <button id="soundButton" type="button" aria-pressed="true">音效开</button>
+          <label class="volume-wrap">
+            <span>音量</span>
+            <input id="volumeSlider" type="range" min="0" max="100" value="70" aria-label="音效音量">
+          </label>
+          <button id="answerButton" type="button" aria-pressed="false">显示答案</button>
+          <button id="clearButton" type="button">清空</button>
+          <button id="newButton" type="button">新关卡</button>
+        </div>
+      </header>
+
+      <div id="levelError" class="level-error" hidden>关卡生成失败，请重新选择尺寸或刷新页面。</div>
+
+      <section class="board-shell" aria-label="游戏区域">
+        <div id="board" class="board">
+          <div id="ringsLayer" class="rings-layer"></div>
+          <div id="answerLayer" class="answer-layer"></div>
+          <div id="previewLayer" class="preview-layer"></div>
+          <div id="grid" class="grid"></div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span id="progressText">0 / 0</span>
+        <span>数字表示目标矩形面积</span>
+      </footer>
+
+      <details class="debug-panel" id="debugPanel">
+        <summary>Debug</summary>
+        <div class="debug-grid" id="debugStats"></div>
+        <div class="debug-section">
+          <strong>Diagnostics</strong>
+          <ul id="debugDiagnostics"></ul>
+        </div>
+      </details>
+    </main>
+
+    <div id="winOverlay" class="win-overlay" hidden>
+      <div class="win-card">
+        <strong>完成</strong>
+        <span>所有数字都满足要求</span>
+        <button id="nextButton" type="button">下一关</button>
+      </div>
+    </div>
+
+    <script src="audio.js"></script>
+    <script src="game.js"></script>
+  </body>
+</html>
