@@ -198,23 +198,28 @@ function scoreSplitParts(a, b, context = {}) {
     score -= 14;
   }
 
-  // --- Orientation alternation (avoid chain splits in same direction) ---
-  if (context.lastOrientation) {
+  // --- Orientation alternation (soft sliding window, avoid rigid locking) ---
+  if (context.parentSplits && context.parentSplits.length > 0) {
     const isVerticalCut = (heightA === heightB);
     const isHorizontalCut = (widthA === widthB);
-    if ((context.lastOrientation === 'v' && isVerticalCut) ||
-        (context.lastOrientation === 'h' && isHorizontalCut)) {
-      score -= 20;  // same orientation — creates stripe patterns
-    } else if ((context.lastOrientation === 'v' && isHorizontalCut) ||
-               (context.lastOrientation === 'h' && isVerticalCut)) {
-      score += 14;  // alternation — diversifies structure
+    // Count how many of the recent splits share this cut's orientation
+    let sameCount = 0;
+    for (const s of context.parentSplits) {
+      if ((s === 'v' && isVerticalCut) || (s === 'h' && isHorizontalCut)) sameCount++;
+    }
+    if (sameCount >= 2) {
+      score -= 12;  // 3+ consecutive same direction — too stripe-prone
+    } else if (sameCount >= 1) {
+      score -= 3;   // mild repetition — slight penalty
+    } else {
+      score += 5;   // full alternation — small bonus
     }
   }
 
-  // --- Full-span stripes (spans entire board in one dimension) ---
+  // --- Full-span stripes — penalize, but not so harshly that first cut collapses ---
   const makesFullHeightBands = heightA === rows && heightB === rows;
   const makesFullWidthBands = widthA === cols && widthB === cols;
-  if (makesFullHeightBands || makesFullWidthBands) score -= 28;
+  if (makesFullHeightBands || makesFullWidthBands) score -= 16;
 
   // --- Strip penalty (one dim >= 3x the other) ---
   const stripA = Math.max(widthA, heightA) >= Math.min(widthA, heightA) * 3;
@@ -235,9 +240,9 @@ function scoreSplitParts(a, b, context = {}) {
   const sameSpan = (widthA === widthB && Math.abs(heightA - heightB) <= 1) || (heightA === heightB && Math.abs(widthA - widthB) <= 1);
   if (sameSpan) score -= 10;
 
-  // --- Obvious rects (1x2, 2x2, 2x3) — penalize equally for all difficulties ---
-  if (isTooObviousRect(a)) score -= 26;
-  if (isTooObviousRect(b)) score -= 26;
+  // --- Obvious rects (1x2, 2x2, 2x3) — notable penalty, not lethal ---
+  if (isTooObviousRect(a)) score -= 16;
+  if (isTooObviousRect(b)) score -= 16;
 
   // --- Small fragment prevention ---
   if (smaller === 1) score -= 14;
@@ -265,7 +270,7 @@ function scoreRegionShape(rect) {
   if ([3, 4, 5, 6, 8, 10, 12, 14, 15, 16, 18].includes(area)) score += 10;
   if (area >= 8 && area <= getHardMaxArea()) score += 7;
   if (area <= 2) score -= 6;
-  if (isTooObviousRect(rect)) score -= 26;
+  if (isTooObviousRect(rect)) score -= 16;
   if (width === height && area > 1) score -= 8;
   if (width === height && area >= 9) score -= 6;
   if (area >= 8 && longSide >= shortSide * 2 && shortSide > 1) score += 3;
@@ -279,8 +284,8 @@ function scoreRegionShape(rect) {
 }
 
 function makeSolvableRegions() {
-  // Track each region's parent split orientation for alternation
-  const entries = [{ region: { left: 0, top: 0, right: cols - 1, bottom: rows - 1 }, parentSplit: null }];
+  // Track recent split orientations for alternation (sliding window of 2)
+  const entries = [{ region: { left: 0, top: 0, right: cols - 1, bottom: rows - 1 }, parentSplits: [] }];
   const target = getTargetRegionCount();
   const preferredMaxArea = getPreferredMaxArea();
   const hardMaxArea = getHardMaxArea();
@@ -289,7 +294,7 @@ function makeSolvableRegions() {
   while (guard < 400) {
     guard += 1;
     const candidates = entries
-      .map((entry, index) => ({ region: entry.region, parentSplit: entry.parentSplit, index, area: rectArea(entry.region) }))
+      .map((entry, index) => ({ region: entry.region, parentSplits: entry.parentSplits, index, area: rectArea(entry.region) }))
       .filter(({ region, area }) => area > 1 && (region.right > region.left || region.bottom > region.top));
 
     if (!candidates.length) break;
@@ -299,21 +304,31 @@ function makeSolvableRegions() {
     const shouldSplitLargest = largest.area > hardMaxArea || entries.length < target;
     if (!shouldSplitLargest) break;
 
-    // Pick region to split: prefer largest > preferredMaxArea
+    // Pick region to split: prefer largest > preferredMaxArea, with randomness for diversity
     const pool = candidates.filter(({ area }) => area > preferredMaxArea);
-    const picked = pool.length ? pool[0] : candidates[randInt(0, Math.min(2, candidates.length - 1))];
+    let picked;
+    if (pool.length >= 3) {
+      picked = pool[randInt(0, 2)];       // randomly pick from top 3
+    } else if (pool.length > 0) {
+      picked = pool[0];                    // only 1–2 candidates, take the largest
+    } else {
+      picked = candidates[randInt(0, Math.min(2, candidates.length - 1))];
+    }
 
-    // Split with orientation context from parent
-    const split = splitRegion(picked.region, { lastOrientation: picked.parentSplit });
+    // Split with orientation history context
+    const split = splitRegion(picked.region, { parentSplits: picked.parentSplits });
     if (!split) break;
 
     // Determine this split's orientation
     const splitIsVertical = (rectHeight(split[0]) === rectHeight(split[1]));
     const childOrientation = splitIsVertical ? 'v' : 'h';
 
+    // Append to window, keep last 2
+    const newSplits = [...picked.parentSplits, childOrientation].slice(-2);
+
     entries.splice(picked.index, 1,
-      { region: split[0], parentSplit: childOrientation },
-      { region: split[1], parentSplit: childOrientation }
+      { region: split[0], parentSplits: newSplits },
+      { region: split[1], parentSplits: newSplits }
     );
   }
 
