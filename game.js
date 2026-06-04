@@ -97,38 +97,26 @@ function styleRect(el, rect) {
 }
 
 function getPreferredMaxArea() {
-  if (difficultyLevel === "normal") {
-    // OLD hard: smaller preferred max = more splits
-    if (rows === 8 && cols === 8) return 14;
-    return Math.max(6, Math.floor(rows * cols * 0.22));
-  }
-  // easy and hard: original game base
-  if (rows === 8 && cols === 8) return 18;
-  return Math.max(8, Math.floor(rows * cols * 0.28));
+  // Difficulty-agnostic: generation produces same structural quality for all levels
+  if (rows === 8 && cols === 8) return 16;
+  return Math.max(8, Math.floor(rows * cols * 0.26));
 }
 
 function getHardMaxArea() {
-  if (difficultyLevel === "normal") {
-    // OLD hard
-    if (rows === 8 && cols === 8) return 16;
-    return Math.floor(rows * cols * 0.26);
-  }
-  // easy and hard: original game base
-  if (rows === 8 && cols === 8) return 19;
-  return Math.floor(rows * cols * 0.3);
+  // Difficulty-agnostic: only caps region size, not a difficulty lever
+  if (rows === 8 && cols === 8) return 18;
+  return Math.floor(rows * cols * 0.30);
 }
 
 function getTargetRegionCount() {
-  if (difficultyLevel === "normal") return randInt(10, 14);
-  if (difficultyLevel === "hard") return randInt(10, 14);
-  // easy: original game base
-  if (rows === 8 && cols === 8) return randInt(8, 11);
-  return Math.max(7, Math.min(13, Math.round((rows * cols) / 7)));
+  // Difficulty-agnostic: all modes get the same range of region counts
+  if (rows === 8 && cols === 8) return randInt(9, 13);
+  return Math.max(7, Math.min(14, Math.round((rows * cols) / 6.5)));
 }
 
 function getQualityOkThreshold() {
-  if (difficultyLevel === "normal") return 80; // OLD hard threshold
-  return 68; // easy and hard
+  if (difficultyLevel === "normal") return 80;
+  return 68; // easy (hard uses its own evaluateHardQuality)
 }
 
 function getMaxQualityAttempts() {
@@ -145,30 +133,31 @@ function rectHeight(rect) {
   return rect.bottom - rect.top + 1;
 }
 
-function splitRegion(region) {
+function splitRegion(region, context = {}) {
   const options = [];
 
   for (let cut = region.left; cut < region.right; cut += 1) {
     const left = { ...region, right: cut };
     const right = { ...region, left: cut + 1 };
-    options.push({ parts: [left, right], score: scoreSplitParts(left, right) });
+    options.push({ parts: [left, right], score: scoreSplitParts(left, right, context) });
   }
 
   for (let cut = region.top; cut < region.bottom; cut += 1) {
     const top = { ...region, bottom: cut };
     const bottom = { ...region, top: cut + 1 };
-    options.push({ parts: [top, bottom], score: scoreSplitParts(top, bottom) });
+    options.push({ parts: [top, bottom], score: scoreSplitParts(top, bottom, context) });
   }
 
   if (!options.length) return null;
 
   options.sort((a, b) => b.score - a.score);
   const bestScore = options[0].score;
-  const pool = options.filter((option) => option.score >= bestScore - 20).slice(0, 24);
+  const pool = options.filter((option) => option.score >= bestScore - 15).slice(0, 18);
+  if (!pool.length) return null;
   const floorScore = pool[pool.length - 1].score;
   const weighted = pool.map((option) => ({
     option,
-    weight: Math.max(0.4, (option.score - floorScore + 1) ** 1.25),
+    weight: Math.max(0.2, (option.score - floorScore + 1) ** 1.5),
   }));
   const totalWeight = weighted.reduce((sum, item) => sum + item.weight, 0);
   let pick = Math.random() * totalWeight;
@@ -181,36 +170,85 @@ function splitRegion(region) {
   return pool[randInt(0, pool.length - 1)].parts;
 }
 
-function scoreSplitParts(a, b) {
+function scoreSplitParts(a, b, context = {}) {
   const areaA = rectArea(a);
   const areaB = rectArea(b);
   const smaller = Math.min(areaA, areaB);
   const larger = Math.max(areaA, areaB);
   const balance = smaller / larger;
-  let score = scoreRegionShape(a) + scoreRegionShape(b);
-
-  score += balance * 10;
-  if (balance < 0.12) score -= 16;
-  if (balance < 0.22) score -= 8;
-  if (smaller === 1) score -= 2;
-  if (areaA === areaB) score -= 7;
-
   const widthA = rectWidth(a);
   const heightA = rectHeight(a);
   const widthB = rectWidth(b);
   const heightB = rectHeight(b);
+
+  let score = scoreRegionShape(a) + scoreRegionShape(b);
+
+  // --- Balance: prefer moderate imbalance (less regular) ---
+  if (balance >= 0.33 && balance <= 0.47) {
+    score += 16;         // sweet spot
+  } else if (balance >= 0.24 && balance <= 0.55) {
+    score += 8;
+  } else if (balance >= 0.12 && balance < 0.24) {
+    score -= 8;
+  } else if (balance < 0.12) {
+    score -= 20;
+  }
+  // Near-equal splits create rigid symmetry
+  if (balance > 0.47 && balance <= 0.53) {
+    score -= 14;
+  }
+
+  // --- Orientation alternation (avoid chain splits in same direction) ---
+  if (context.lastOrientation) {
+    const isVerticalCut = (heightA === heightB);
+    const isHorizontalCut = (widthA === widthB);
+    if ((context.lastOrientation === 'v' && isVerticalCut) ||
+        (context.lastOrientation === 'h' && isHorizontalCut)) {
+      score -= 20;  // same orientation — creates stripe patterns
+    } else if ((context.lastOrientation === 'v' && isHorizontalCut) ||
+               (context.lastOrientation === 'h' && isVerticalCut)) {
+      score += 14;  // alternation — diversifies structure
+    }
+  }
+
+  // --- Full-span stripes (spans entire board in one dimension) ---
   const makesFullHeightBands = heightA === rows && heightB === rows;
   const makesFullWidthBands = widthA === cols && widthB === cols;
-  if (makesFullHeightBands || makesFullWidthBands) score -= 7;
+  if (makesFullHeightBands || makesFullWidthBands) score -= 28;
+
+  // --- Strip penalty (one dim >= 3x the other) ---
   const stripA = Math.max(widthA, heightA) >= Math.min(widthA, heightA) * 3;
   const stripB = Math.max(widthB, heightB) >= Math.min(widthB, heightB) * 3;
-  if (stripA || stripB) score -= 10;
-  if (stripA && stripB) score -= 6;
-  const sameOrientation = (widthA > heightA && widthB > heightB) || (heightA > widthA && heightB > widthB);
-  if (sameOrientation) score -= 8;
+  if (stripA) score -= 16;
+  if (stripB) score -= 16;
+  if (stripA && stripB) score -= 12;
 
+  // --- Width-1 or height-1 (extremely skinny strips) ---
+  if (widthA === 1 || heightA === 1) score -= 12;
+  if (widthB === 1 || heightB === 1) score -= 12;
+
+  // --- Same orientation children ---
+  const sameOrientation = (widthA > heightA && widthB > heightB) || (heightA > widthA && heightB > widthB);
+  if (sameOrientation) score -= 14;
+
+  // --- Same / near-same span penalty ---
   const sameSpan = (widthA === widthB && Math.abs(heightA - heightB) <= 1) || (heightA === heightB && Math.abs(widthA - widthB) <= 1);
-  if (sameSpan) score -= 3;
+  if (sameSpan) score -= 10;
+
+  // --- Obvious rects (1x2, 2x2, 2x3) — penalize equally for all difficulties ---
+  if (isTooObviousRect(a)) score -= 26;
+  if (isTooObviousRect(b)) score -= 26;
+
+  // --- Small fragment prevention ---
+  if (smaller === 1) score -= 14;
+  if (smaller === 2 && balance < 0.2) score -= 8;
+
+  // --- Area variety bonus ---
+  const areaOptsA = countShapeOptions(areaA);
+  const areaOptsB = countShapeOptions(areaB);
+  if (areaOptsA >= 3) score += 4;
+  if (areaOptsB >= 3) score += 4;
+  if (areaA !== areaB && areaA >= 6 && areaB >= 6) score += 3;
 
   return score + Math.random() * 4;
 }
@@ -223,20 +261,26 @@ function scoreRegionShape(rect) {
   const longSide = Math.max(width, height);
   let score = 0;
 
-  if (area > getHardMaxArea()) score -= 80 + (area - getHardMaxArea()) * 4;
+  if (area > getHardMaxArea()) score -= 100 + (area - getHardMaxArea()) * 6;
   if ([3, 4, 5, 6, 8, 10, 12, 14, 15, 16, 18].includes(area)) score += 10;
   if (area >= 8 && area <= getHardMaxArea()) score += 7;
-  if (area <= 2) score -= 4;
-  if (isTooObviousRect(rect)) score -= difficultyLevel === "hard" ? 30 : 10;
-  if (width === height) score -= 5;
+  if (area <= 2) score -= 6;
+  if (isTooObviousRect(rect)) score -= 26;
+  if (width === height && area > 1) score -= 8;
+  if (width === height && area >= 9) score -= 6;
   if (area >= 8 && longSide >= shortSide * 2 && shortSide > 1) score += 3;
-  if (shortSide === 1 && area >= 8) score -= 5;
+  if (shortSide === 1 && area >= 6) score -= 10;
+  if (shortSide === 1 && area >= 10) score -= 8;
+  const shapeOptions = countShapeOptions(area);
+  if (shapeOptions >= 4) score += 4;
+  if (shapeOptions === 3) score += 2;
 
   return score;
 }
 
 function makeSolvableRegions() {
-  const regions = [{ left: 0, top: 0, right: cols - 1, bottom: rows - 1 }];
+  // Track each region's parent split orientation for alternation
+  const entries = [{ region: { left: 0, top: 0, right: cols - 1, bottom: rows - 1 }, parentSplit: null }];
   const target = getTargetRegionCount();
   const preferredMaxArea = getPreferredMaxArea();
   const hardMaxArea = getHardMaxArea();
@@ -244,25 +288,36 @@ function makeSolvableRegions() {
 
   while (guard < 400) {
     guard += 1;
-    const candidates = regions
-      .map((region, index) => ({ region, index, area: rectArea(region) }))
+    const candidates = entries
+      .map((entry, index) => ({ region: entry.region, parentSplit: entry.parentSplit, index, area: rectArea(entry.region) }))
       .filter(({ region, area }) => area > 1 && (region.right > region.left || region.bottom > region.top));
 
     if (!candidates.length) break;
 
     candidates.sort((a, b) => b.area - a.area);
     const largest = candidates[0];
-    const shouldSplitLargest = largest.area > hardMaxArea || regions.length < target;
+    const shouldSplitLargest = largest.area > hardMaxArea || entries.length < target;
     if (!shouldSplitLargest) break;
 
+    // Pick region to split: prefer largest > preferredMaxArea
     const pool = candidates.filter(({ area }) => area > preferredMaxArea);
     const picked = pool.length ? pool[0] : candidates[randInt(0, Math.min(2, candidates.length - 1))];
-    const split = splitRegion(picked.region);
+
+    // Split with orientation context from parent
+    const split = splitRegion(picked.region, { lastOrientation: picked.parentSplit });
     if (!split) break;
-    regions.splice(picked.index, 1, split[0], split[1]);
+
+    // Determine this split's orientation
+    const splitIsVertical = (rectHeight(split[0]) === rectHeight(split[1]));
+    const childOrientation = splitIsVertical ? 'v' : 'h';
+
+    entries.splice(picked.index, 1,
+      { region: split[0], parentSplit: childOrientation },
+      { region: split[1], parentSplit: childOrientation }
+    );
   }
 
-  return regions;
+  return entries.map((e) => e.region);
 }
 
 function cloneRect(rect) {
@@ -277,33 +332,75 @@ function cloneRect(rect) {
 function generateNumbers() {
   const regions = makeSolvableRegions();
   const isHard = difficultyLevel === "hard";
+  const isNormal = difficultyLevel === "normal";
   const targetCount = getTargetRegionCount();
-  const nums = regions.map((region, index) => {
+
+  // Build placement order: process larger rects first
+  const indexed = regions.map((region, index) => ({ region, index, area: rectArea(region) }));
+  indexed.sort((a, b) => b.area - a.area);
+
+  // Track occupied rows/cols to avoid clustering
+  const usedRows = new Set();
+  const usedCols = new Set();
+  const placementResult = new Array(regions.length);
+
+  for (const { region, index } of indexed) {
     const solutionRect = cloneRect(region);
     let row, col;
 
-    if (isHard) {
-      const rH = rectHeight(solutionRect);
-      const rW = rectWidth(solutionRect);
-      if (rH >= 3 && rW >= 3) {
-        row = randInt(solutionRect.top + 1, solutionRect.bottom - 1);
-        col = randInt(solutionRect.left + 1, solutionRect.right - 1);
-      } else if (rH >= 3) {
-        row = randInt(solutionRect.top + 1, solutionRect.bottom - 1);
-        col = randInt(solutionRect.left, solutionRect.right);
-      } else if (rW >= 3) {
-        row = randInt(solutionRect.top, solutionRect.bottom);
-        col = randInt(solutionRect.left + 1, solutionRect.right - 1);
-      } else {
-        row = randInt(solutionRect.top, solutionRect.bottom);
-        col = randInt(solutionRect.left, solutionRect.right);
+    // Collect valid cells with penalty for used rows/cols
+    const validCells = [];
+    for (let r = solutionRect.top; r <= solutionRect.bottom; r++) {
+      for (let c = solutionRect.left; c <= solutionRect.right; c++) {
+        let penalty = 0;
+        if (usedRows.has(r)) penalty += 1;
+        if (usedCols.has(c)) penalty += 1;
+        validCells.push({ row: r, col: c, penalty });
       }
-    } else {
-      row = randInt(solutionRect.top, solutionRect.bottom);
-      col = randInt(solutionRect.left, solutionRect.right);
     }
 
-    return {
+    // Shuffle then sort by penalty (prefer fresh rows/cols)
+    for (let i = validCells.length - 1; i > 0; i--) {
+      const j = randInt(0, i);
+      const tmp = validCells[i];
+      validCells[i] = validCells[j];
+      validCells[j] = tmp;
+    }
+    validCells.sort((a, b) => a.penalty - b.penalty);
+
+    if (isHard) {
+      // Hard: strongly bias toward edges and corners
+      const edgeCells = validCells.filter((c) =>
+        c.row === solutionRect.top || c.row === solutionRect.bottom ||
+        c.col === solutionRect.left || c.col === solutionRect.right
+      );
+      const pool = edgeCells.length >= 2 ? edgeCells : validCells;
+      const pick = pool[randInt(0, Math.min(pool.length - 1, 3))];
+      row = pick.row;
+      col = pick.col;
+    } else if (isNormal) {
+      // Normal: prefer non-center positions (outer 60% of rect)
+      const outerCells = validCells.filter((c) => {
+        const rDist = Math.min(c.row - solutionRect.top, solutionRect.bottom - c.row);
+        const cDist = Math.min(c.col - solutionRect.left, solutionRect.right - c.col);
+        const maxDist = Math.max(Math.floor(rectHeight(solutionRect) / 2), Math.floor(rectWidth(solutionRect) / 2));
+        return Math.min(rDist, cDist) < Math.max(1, Math.floor(maxDist * 0.6));
+      });
+      const pool = outerCells.length >= 2 ? outerCells : validCells;
+      const pick = pool[randInt(0, Math.min(pool.length - 1, 5))];
+      row = pick.row;
+      col = pick.col;
+    } else {
+      // Easy: prefer row/col diversity
+      const pick = validCells[randInt(0, Math.min(validCells.length - 1, 7))];
+      row = pick.row;
+      col = pick.col;
+    }
+
+    usedRows.add(row);
+    usedCols.add(col);
+
+    placementResult[index] = {
       id: `number-${nextNumberId++}`,
       solutionId: `solution-${index}`,
       row,
@@ -312,7 +409,9 @@ function generateNumbers() {
       solutionRect,
       state: "neutral",
     };
-  });
+  }
+
+  const nums = placementResult;
   nums.targetRegionCount = targetCount;
   return nums;
 }
@@ -982,6 +1081,100 @@ function getCachedRects(value, row, col, gRows, gCols) {
   return r;
 }
 
+/**
+ * Pre-search constraint propagation: narrow candidates using cell coverage,
+ * area matching, and intersection reasoning. Returns narrowed candidates,
+ * or null if any number becomes impossible.
+ */
+function narrowCandidates(cands, levelNumbers, gridRows, gridCols) {
+  const n = cands.length;
+  const constrained = new Set();
+  let anyPhaseChanged = true;
+
+  while (anyPhaseChanged && constrained.size < n) {
+    anyPhaseChanged = false;
+
+    // Phase 1: Cell coverage — cells coverable by only 1 number
+    for (let r = 0; r < gridRows; r++) {
+      for (let c = 0; c < gridCols; c++) {
+        let covering = -1, count = 0;
+        for (let i = 0; i < n; i++) {
+          if (constrained.has(i)) continue;
+          if (cands[i].some((rect) =>
+            c >= rect.left && c <= rect.right && r >= rect.top && r <= rect.bottom
+          )) {
+            count++; covering = i;
+            if (count > 1) break;
+          }
+        }
+        if (count === 1 && !constrained.has(covering)) {
+          const idx = covering;
+          const before = cands[idx].length;
+          cands[idx] = cands[idx].filter((rect) =>
+            c >= rect.left && c <= rect.right && r >= rect.top && r <= rect.bottom
+          );
+          if (cands[idx].length === 0) return null;
+          if (cands[idx].length < before) {
+            constrained.add(idx);
+            anyPhaseChanged = true;
+          }
+        }
+      }
+    }
+
+    // Phase 2: Area matching — if viable cells == number value, constrain
+    for (let i = 0; i < n; i++) {
+      if (constrained.has(i)) continue;
+      const remaining = cands[i];
+      if (remaining.length === 0) return null;
+      const coveredCells = new Set();
+      for (const rect of remaining) {
+        for (let r = rect.top; r <= rect.bottom; r++) {
+          for (let c = rect.left; c <= rect.right; c++) {
+            coveredCells.add(`${r},${c}`);
+          }
+        }
+      }
+      if (coveredCells.size === levelNumbers[i].value && !constrained.has(i)) {
+        constrained.add(i);
+        anyPhaseChanged = true;
+      }
+    }
+
+    // Phase 3: Intersection propagation
+    for (let i = 0; i < n; i++) {
+      if (constrained.has(i)) continue;
+      const rects = cands[i];
+      if (rects.length <= 1) continue;
+
+      let iLeft = -Infinity, iTop = -Infinity, iRight = Infinity, iBottom = Infinity;
+      for (const rect of rects) {
+        iLeft = Math.max(iLeft, rect.left);
+        iTop = Math.max(iTop, rect.top);
+        iRight = Math.min(iRight, rect.right);
+        iBottom = Math.min(iBottom, rect.bottom);
+      }
+
+      if (iLeft > iRight || iTop > iBottom) continue;
+
+      for (let j = 0; j < n; j++) {
+        if (j === i || constrained.has(j)) continue;
+        const before = cands[j].length;
+        cands[j] = cands[j].filter((rect) =>
+          rect.right < iLeft || rect.left > iRight ||
+          rect.bottom < iTop || rect.top > iBottom
+        );
+        if (cands[j].length === 0) return null;
+        if (cands[j].length < before) {
+          anyPhaseChanged = true;
+        }
+      }
+    }
+  }
+
+  return cands;
+}
+
 function countSolutions(levelNumbers, gridRows, gridCols, opts = {}) {
   const maxSolutions = opts.maxSolutions || 2;
   const nodeLimit = opts.nodeLimit || 1e8;
@@ -994,12 +1187,24 @@ function countSolutions(levelNumbers, gridRows, gridCols, opts = {}) {
   let stoppedBy = null;
 
   // Build pre-computed candidates with cell masks
-  const cands = levelNumbers.map((n) =>
+  let cands = levelNumbers.map((n) =>
     getCachedRects(n.value, n.row, n.col, gridRows, gridCols)
   );
   if (cands.some((c) => c.length === 0)) {
     if (stats) stats.solverCalls++;
     return { solutions: 0, exact: true, reason: "no_candidates" };
+  }
+
+  // Pre-search constraint propagation to narrow candidates
+  cands = narrowCandidates(cands, levelNumbers, gridRows, gridCols);
+  if (!cands) {
+    if (stats) stats.solverCalls++;
+    return { solutions: 0, exact: true, reason: "propagation_eliminated" };
+  }
+  if (cands.every((c) => c.length === 1)) {
+    // Unique solution deterministically determined
+    if (stats) stats.solverCalls++;
+    return { solutions: 1, exact: true, reason: "propagation_unique" };
   }
 
   // Pre-compute cell indices for each candidate rect
