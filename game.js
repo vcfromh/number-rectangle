@@ -301,7 +301,10 @@ function makeSolvableRegions() {
 
     candidates.sort((a, b) => b.area - a.area);
     const largest = candidates[0];
-    const shouldSplitLargest = largest.area > hardMaxArea || entries.length < target;
+    // Force-split any region that spans full board width or height (avoids boring stripes)
+    const isFullSpan = (largest.region.left === 0 && largest.region.right === cols - 1) ||
+                       (largest.region.top === 0 && largest.region.bottom === rows - 1);
+    const shouldSplitLargest = largest.area > hardMaxArea || entries.length < target || isFullSpan;
     if (!shouldSplitLargest) break;
 
     // Pick region to split: prefer largest > preferredMaxArea, with randomness for diversity
